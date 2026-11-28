@@ -77,6 +77,15 @@ and still recomputes its id before it keeps or returns anything. `--git-url`
 names the git host (default `https://github.com` with the default `--api-url`;
 with another API URL, no git host is assumed and the REST answer is used).
 
+Since v0.4.2 (go-vcs/agentd#14), a cold `Materialize` makes 2 git protocol v2
+fetches, one for the trees and one for the blobs, instead of 36 REST requests;
+the commit is still fetched raw. On github.com, the trees fetch measured 57
+objects in 212 ms and the blobs fetch 40 of 40 in 237 ms. The end-to-end
+`forge-bench` timing was not re-measured: `BENCHMARK.md` keeps the v0.4.1
+baseline. The bulk path is hardened: inflated and delta bytes share one memory
+budget, the delta applier is fuzzed, only the trees the checkout reaches are
+cached, and a circuit breaker stops bulk fetching after repeated failures.
+
 `forge-agent materialize <repo> <commit> <dir> [--path p]...` writes a commit's
 tree, or only the paths given, into a new directory under the daemon's
 `--materialize-root` (0700, never under the temporary directory). Writes go
