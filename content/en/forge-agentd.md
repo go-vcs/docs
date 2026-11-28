@@ -68,6 +68,15 @@ Every object the daemon returns is verified: its id is recomputed from the bytes
 GitHub sent, and a mismatch is `OBJECT_MISMATCH`, nothing kept. The cache is
 bounded in entries and bytes.
 
+Since v0.4.1, `Materialize` works on real commits (go-vcs/agentd#11). The REST
+`git/commits` answer cannot give back what git hashed (it dates an unsigned
+commit in UTC and drops the final newline of the message), so every commit was
+refused as `OBJECT_MISMATCH`. The daemon now fetches the one commit through git
+smart HTTP, protocol v2 (`filter tree:0`, `deepen 1`: one request, one object),
+and still recomputes its id before it keeps or returns anything. `--git-url`
+names the git host (default `https://github.com` with the default `--api-url`;
+with another API URL, no git host is assumed and the REST answer is used).
+
 `forge-agent materialize <repo> <commit> <dir> [--path p]...` writes a commit's
 tree, or only the paths given, into a new directory under the daemon's
 `--materialize-root` (0700, never under the temporary directory). Writes go
