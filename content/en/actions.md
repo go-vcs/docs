@@ -6,15 +6,17 @@ weight: 24
 # Actions {#actions}
 
 [go-vcs/actions](https://github.com/go-vcs/actions) is the GitHub Actions
-workflow engine, reusable without the forge. It is **not tagged yet**. Two
-packages are merged; the rest is coming.
+workflow engine, reusable without the forge. Its first release is
+[v0.1.0](https://github.com/go-vcs/actions/releases/tag/v0.1.0): the
+expression evaluator, the workflow parser, the planner and the conformance
+module. The gitea-runner protocol server is not started.
 
 | Part | State |
 | --- | --- |
 | `expr`, the expression evaluator | available ([#3](https://github.com/go-vcs/actions/pull/3), [#7](https://github.com/go-vcs/actions/pull/7)) |
 | `workflow`, the YAML parser | available ([#4](https://github.com/go-vcs/actions/pull/4)) |
-| the planner (matrix, `needs`) | coming: under review ([#5](https://github.com/go-vcs/actions/pull/5)) |
-| conformance suite | coming: under review ([#6](https://github.com/go-vcs/actions/pull/6)) |
+| `plan`, the planner (triggers, path filters, matrix, `needs`) | available ([#5](https://github.com/go-vcs/actions/pull/5)) |
+| `conformance`, against act v0.2.99 | available ([#6](https://github.com/go-vcs/actions/pull/6)) |
 | gitea-runner protocol server | not started |
 
 ## expr {#expr}
@@ -61,3 +63,44 @@ after alias expansion (a billion-laughs document is refused), 256 jobs, 1000
 steps per job. A container's password is redacted in every dump.
 
 Both packages are fuzzed, with their corpus committed.
+
+## plan {#plan}
+
+`github.com/go-vcs/actions/plan` decides what a parsed workflow does for an
+event and in which order, and runs nothing.
+
+```go
+pl := plan.New(w, plan.Options{Contexts: ctxs, Mask: []string{token}})
+ev := plan.Event{Name: "push", Ref: "refs/heads/main", Files: changed}
+m := plan.NewEventMeter(ev, pl) // one meter per event
+defer m.Close()
+ok, err := pl.MatchesIn(m, ev)
+err = pl.Resolve()
+```
+
+- **Path filters.** `branches`, `tags`, their `-ignore` forms, `paths`, activity
+  `types`, `schedule` and `workflow_dispatch` inputs are applied. The glob
+  syntax is GitHub's (`*`, `**`, `?`, `+`, `[...]`, `!` negation, last match
+  wins), matched without unbounded backtracking: a literal prefix and suffix
+  reject first, one kind of star runs a single-restart star loop, and anything
+  else a linear table. A `[...]` class is compiled to a 256-bit set and holds
+  ASCII only.
+- **One meter per event.** The work of an event is counted once, whatever the
+  number of workflows on it (`EventMeter`): 1 MiB plus 256 units a byte of
+  event and workflow, never more than 2^28 units, about 0.8 s of one core.
+  An ordinary push of 200 patterns and 3000 files costs a few thousand units
+  (8.6 ms when every file is read). Matching without a meter is an error.
+- **Fail toward run.** What exceeds the meter is refused with `ErrBudget`,
+  never read as "no match". Above 3000 changed files GitHub cuts the diff, so
+  the filter is taken as matched and the workflow runs: a skip on a list we
+  hold whole would be silent.
+- **Limits.** Each plan has one work budget (16M units) shared by matching,
+  matrix expansion and `if:`. At most 256 combinations per matrix and 4096 job
+  instances; a pattern is 1024 bytes and a subject 4096. A matrix that reads
+  `needs` outputs is returned `Deferred` and expanded again once they are
+  known. The `secrets` context is never read, and masked values are replaced by
+  `***` in every evaluated string.
+
+Jobs are ordered by `needs` (a cycle is named, ties keep declaration order).
+`conformance/` is a nested module that checks 138 expressions and 400 real
+workflow files against act v0.2.99, so act never reaches a user of the library.
