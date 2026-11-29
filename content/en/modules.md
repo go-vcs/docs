@@ -16,3 +16,7 @@ API reference.
 
 Descriptions live on the repositories themselves rather than being copied here,
 so there is one place to correct when one changes.
+
+To try `actions` and `gitproto` without installing anything, open the
+[playground](https://go-vcs.github.io/playground/): the same Go code, compiled
+to WebAssembly, runs in your browser.
