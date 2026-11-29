@@ -12,8 +12,9 @@ scheduled through GARM.
 **It is early.** The admin gRPC API and its CLI, and read-only
 `git clone` and `git fetch` over SSH and smart HTTP (protocol v2), are
 implemented (milestone 2), as are OIDC sign-in and a read-only web UI
-(milestone 3). Push is still design only, and the `actions`
-repository holds a licence and a README. This site says which is which; it does
+(milestone 3). `git push` over SSH is served too (milestone 4, `forge` v0.1.0).
+In `actions`, the expression evaluator and the workflow parser are merged; the
+planner is not. This site says which is which; it does
 not describe the design as if it were running.
 
 ## Why it exists {#why-it-exists}
@@ -49,4 +50,6 @@ documented.
 ## What is here {#what-is-here}
 
 - **[Design]({{< relref "design.md" >}})** — a summary of the design, with the milestones and what is built.
+- **[Forge push]({{< relref "forge-push.md" >}})** — push over SSH: what is refused, the limits, what is not done yet.
+- **[Actions]({{< relref "actions.md" >}})** — the expression evaluator and the workflow parser, and what is coming.
 - **[Modules]({{< relref "modules.md" >}})** — every repository in go-vcs, with its source and its reference.
