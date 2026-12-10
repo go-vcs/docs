@@ -13,7 +13,7 @@ adds the request side of a push, the `receivepack` package.
 [v0.7.0](https://github.com/go-vcs/gitproto/releases/tag/v0.7.0) adds `odb`,
 a read-only on-disk object store.
 [v0.11.1](https://github.com/go-vcs/gitproto/releases/tag/v0.11.1) completes and
-documents repository discovery, the `repo` package (first released in v0.10.0 and v0.11.0; step 3 of
+documents repository discovery, the `repo` package (built up over earlier releases, from v0.9.0; step 3 of
 [#23](https://github.com/go-vcs/gitproto/issues/23)), and reads refs natively.
 
 ## receivepack {#receivepack}
@@ -110,7 +110,7 @@ caller must have checked that the object format is sha1;
 
 ## repo {#repo}
 
-`github.com/go-vcs/gitproto/repo` (v0.10.0 and v0.11.0; v0.11.1 completed and documented it) finds and opens a repository with no
+`github.com/go-vcs/gitproto/repo` (built up from v0.9.0; v0.11.1 completed and documented it) finds and opens a repository with no
 `git` binary and no environment read: it never starts a process and never calls
 `os.Getenv`. It is step 3 of [go-vcs/gitproto#23](https://github.com/go-vcs/gitproto/issues/23).
 
