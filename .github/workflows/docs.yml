@@ -139,7 +139,8 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: tools/pagespublish/go.mod
+          # The deploy job has no checkout at the workspace root: main is in src/.
+          go-version-file: src/tools/pagespublish/go.mod
 
       # ⛔ THE VERSION GOES AT THE BRANCH ROOT. This step used to write
       # docs/<version>/ — but a project repository named "docs" is ALREADY
