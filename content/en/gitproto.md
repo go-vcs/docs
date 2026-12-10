@@ -12,6 +12,9 @@ as a Go library, with no knowledge of any forge. v0.1.0 serves protocol v2
 adds the request side of a push, the `receivepack` package.
 [v0.7.0](https://github.com/go-vcs/gitproto/releases/tag/v0.7.0) adds `odb`,
 a read-only on-disk object store.
+[v0.11.1](https://github.com/go-vcs/gitproto/releases/tag/v0.11.1) completes
+repository discovery, the `repo` package (step 3 of
+[#23](https://github.com/go-vcs/gitproto/issues/23)), and reads refs natively.
 
 ## receivepack {#receivepack}
 
@@ -98,6 +101,91 @@ for deep chains (#28), a [limit error that keeps the pack directory unsettled](h
 so every miss lists it again (#29), and [packs above 2 GiB on 32-bit Linux](https://github.com/go-vcs/gitproto/issues/30)
 (#30). The benchmark against git is not published yet, so this page states no
 speed figure for `odb`.
+
+`odb.OpenRoot(root *os.Root, lim)` opens the store on a handle
+of the objects directory that the caller has already checked, so a swap of the
+path after the check cannot redirect the store. It reads no config, so the
+caller must have checked that the object format is sha1;
+`repo.Repository.Objects` does it.
+
+## repo {#repo}
+
+`github.com/go-vcs/gitproto/repo` (v0.11.1) finds and opens a repository with no
+`git` binary and no environment read: it never starts a process and never calls
+`os.Getenv`. It is step 3 of [go-vcs/gitproto#23](https://github.com/go-vcs/gitproto/issues/23).
+
+```go
+// Quoted from repo/example_test.go, which is compiled and run by go test.
+func serveFrom(ctx context.Context, dir, tenantDir string) (*gitproto.Server, error) {
+	// Walk up from dir, as git does from its working directory. For a path
+	// you trust to be a git directory: repo.Open("/srv/git/x.git", repo.Options{})
+	r, err := repo.Discover(dir, repo.Options{Confine: tenantDir})
+	if err != nil {
+		var nf *repo.NotFoundError // Start, StoppedAt, Reason
+		if errors.As(err, &nf) {
+			return nil, fmt.Errorf("no repository above %s: %s", nf.Start, nf.Reason)
+		}
+		return nil, err
+	}
+	defer r.Close()
+
+	gr := gitproto.NewGitRepo(r) // refs are read through r, not by path
+	refs, err := gr.Refs(ctx)    // HEAD, loose and packed refs, linked worktrees too
+	if err != nil {
+		return nil, err
+	}
+	st, err := r.Objects(odb.Limits{}) // object store on the handle Open validated
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+	fmt.Println(len(refs), "refs")
+	return &gitproto.Server{Repo: gr}, nil
+}
+```
+
+`Open` validates one git directory, follows one gitfile and one `commondir`
+hop, and checks the repository format. `Discover` walks up from `start`, trying
+at each level `.git` (directory or file) and then the directory itself as a bare
+repository; every candidate goes through the code of `Open`. A `Repository`
+carries `GitDir`, `CommonDir`, `WorkTree`, `ObjectsDir`, `Bare`, `Linked` and
+the format. `OptionsFromEnv(os.LookupEnv)` maps the `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_CEILING_DIRECTORIES` and
+`GIT_DISCOVERY_ACROSS_FILESYSTEM` variables onto `Options`.
+
+### Options for hostile repositories {#repo-options}
+
+- `Confine`: a directory beneath which every resolved path must lie (an
+  `os.Root`); a symlink, `..`, gitfile or `commondir` that leaves it is
+  `ErrConfined`. Make it the tenant's directory. `Ceilings` and
+  `AcrossFilesystems` fail open, as git's do: `Confine` is the security boundary.
+- `NoHops`: refuse a gitfile, a `commondir` and any symlinked path.
+- `Bare`: `BareExplicit` (the zero value) is `safe.bareRepository=explicit`;
+  `BareAll` accepts any bare repository a walk finds.
+- Ownership (`safe.directory`): `SafeDirectories`, `TrustedUIDs`,
+  `SkipOwnership`; a refusal is `ErrUnsafe`.
+- `GitDir`, `WorkTree`, `CommonDir`, `ObjectsDir`: explicit overrides; with
+  `GitDir` set `Discover` does not walk.
+
+### Limits {#repo-limits}
+
+Refused with `packfile.ErrLimit`: a small file (`HEAD`, gitfile, `commondir`)
+8 KiB, a config 1 MiB, the config bytes read by all candidates of one
+`Discover` (`MaxDiscoverConfigBytes`, default max(8 MiB, 2 x `MaxConfigBytes` +
+64 KiB); an explicit value is used as given but never below 64 KiB), and the
+walk depth (`MaxWalkDepth`, 4096). Probing uses `lstat` and `stat` only, so no
+FIFO blocks the walk.
+
+### Refs without `git` {#repo-refs}
+
+`GitRepo` reads refs natively through `GitRepo.Repo` (HEAD and per-worktree refs
+from `GitDir`, shared refs and `packed-refs` from `CommonDir`), so a linked
+worktree is read without `git` and a ref swapped for a FIFO is refused at once.
+When a repository must fall back to `git` (reftable, an unparsed config), the
+short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupported,
+refused with `ErrUnsupported`: repository format above 1, an unknown extension,
+sha256, reftable, `include` in the repository config, a gitfile that names a
+gitfile.
 
 ## Try it {#try}
 
