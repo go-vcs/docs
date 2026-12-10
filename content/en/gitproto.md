@@ -12,8 +12,8 @@ as a Go library, with no knowledge of any forge. v0.1.0 serves protocol v2
 adds the request side of a push, the `receivepack` package.
 [v0.7.0](https://github.com/go-vcs/gitproto/releases/tag/v0.7.0) adds `odb`,
 a read-only on-disk object store.
-[v0.11.1](https://github.com/go-vcs/gitproto/releases/tag/v0.11.1) completes
-repository discovery, the `repo` package (step 3 of
+[v0.11.1](https://github.com/go-vcs/gitproto/releases/tag/v0.11.1) completes and
+documents repository discovery, the `repo` package (first released in v0.10.0 and v0.11.0; step 3 of
 [#23](https://github.com/go-vcs/gitproto/issues/23)), and reads refs natively.
 
 ## receivepack {#receivepack}
@@ -110,7 +110,7 @@ caller must have checked that the object format is sha1;
 
 ## repo {#repo}
 
-`github.com/go-vcs/gitproto/repo` (v0.11.1) finds and opens a repository with no
+`github.com/go-vcs/gitproto/repo` (v0.10.0 and v0.11.0; v0.11.1 completed and documented it) finds and opens a repository with no
 `git` binary and no environment read: it never starts a process and never calls
 `os.Getenv`. It is step 3 of [go-vcs/gitproto#23](https://github.com/go-vcs/gitproto/issues/23).
 
@@ -185,7 +185,7 @@ When a repository must fall back to `git` (reftable, an unparsed config), the
 short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupported,
 refused with `ErrUnsupported`: repository format above 1, an unknown extension,
 sha256, reftable, `include` in the repository config, a gitfile that names a
-gitfile.
+gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
 
 ## Try it {#try}
 
