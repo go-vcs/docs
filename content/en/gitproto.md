@@ -216,9 +216,11 @@ would block on) is refused; a relative `commondir` is taken against `Dir` and
 resolved through symbolic links.
 
 Every `git` the package starts gets `GIT_NO_LAZY_FETCH=1` (git 2.45 and later)
-and `GIT_ALLOW_PROTOCOL=none`, so a promisor remote named in the configuration
-cannot make a listing run the command it configures, even on an older git. On
-such a git, a command that needs an absent object fails instead of fetching it.
+and `GIT_ALLOW_PROTOCOL=-`, so a promisor remote named in the configuration
+cannot make a listing run the command it configures, even on an older git. The
+value is `-`, not `none`: git matches each entry against the transport name, so
+`none` would allow a helper named `none` (`none::x` runs `git-remote-none`),
+while a URL scheme starts with a letter and `-` names nothing. On such a git, a command that needs an absent object fails instead of fetching it.
 
 When the deadline of `GitTimeout` or the context ends a `git` process on unix,
 v0.11.3 stops the leader first and signals its process group only if the leader
