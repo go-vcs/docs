@@ -18,6 +18,11 @@ documents repository discovery, the `repo` package (built up over earlier releas
 [v0.11.2](https://github.com/go-vcs/gitproto/releases/tag/v0.11.2) and
 [v0.11.3](https://github.com/go-vcs/gitproto/releases/tag/v0.11.3) harden the
 `git` fallback: see [Refs without `git`](#repo-refs).
+[v0.12.1](https://github.com/go-vcs/gitproto/releases/tag/v0.12.1) makes the
+non-blocking open portable, so `odb` builds on wasip1 (CI vets wasip1, aix and
+solaris), and
+[v0.12.2](https://github.com/go-vcs/gitproto/releases/tag/v0.12.2) documents
+what the FIFO refusals guarantee there: see [Refs without `git`](#repo-refs).
 
 ## receivepack {#receivepack}
 
@@ -185,6 +190,9 @@ FIFO blocks the walk.
 `GitRepo` reads refs natively through `GitRepo.Repo` (HEAD and per-worktree refs
 from `GitDir`, shared refs and `packed-refs` from `CommonDir`), so a linked
 worktree is read without `git` and a ref swapped for a FIFO is refused at once.
+That holds wherever the open can pass `O_NONBLOCK` (every unix). On wasip1,
+Go's open cannot ask for a non-blocking open, so a FIFO left in a repository
+can block a read: there the host's filesystem is trusted not to hold one.
 When a repository must fall back to `git` (reftable, an unparsed config), the
 short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupported,
 refused with `ErrUnsupported`: repository format above 1, an unknown extension,
