@@ -15,6 +15,9 @@ a read-only on-disk object store.
 [v0.11.1](https://github.com/go-vcs/gitproto/releases/tag/v0.11.1) completes and
 documents repository discovery, the `repo` package (built up over earlier releases, from v0.9.0; step 3 of
 [#23](https://github.com/go-vcs/gitproto/issues/23)), and reads refs natively.
+[v0.11.2](https://github.com/go-vcs/gitproto/releases/tag/v0.11.2) and
+[v0.11.3](https://github.com/go-vcs/gitproto/releases/tag/v0.11.3) harden the
+`git` fallback: see [Refs without `git`](#repo-refs).
 
 ## receivepack {#receivepack}
 
@@ -110,7 +113,7 @@ caller must have checked that the object format is sha1;
 
 ## repo {#repo}
 
-`github.com/go-vcs/gitproto/repo` (built up from v0.9.0; v0.11.1 completed and documented it) finds and opens a repository with no
+`github.com/go-vcs/gitproto/repo` (built up from v0.9.0; v0.11.1 completed and documented it; v0.11.2 and v0.11.3 bound its readers further) finds and opens a repository with no
 `git` binary and no environment read: it never starts a process and never calls
 `os.Getenv`. It is step 3 of [go-vcs/gitproto#23](https://github.com/go-vcs/gitproto/issues/23).
 
@@ -172,7 +175,8 @@ the format. `OptionsFromEnv(os.LookupEnv)` maps the `GIT_DIR`, `GIT_WORK_TREE`,
 Refused with `packfile.ErrLimit`: a small file (`HEAD`, gitfile, `commondir`)
 8 KiB, a config 1 MiB, the config bytes read by all candidates of one
 `Discover` (`MaxDiscoverConfigBytes`, default max(8 MiB, 2 x `MaxConfigBytes` +
-64 KiB); an explicit value is used as given but never below 64 KiB), and the
+64 KiB); an explicit value is used as given but never below 64 KiB, and 64 KiB
+is charged per candidate opened), and the
 walk depth (`MaxWalkDepth`, 4096). Probing uses `lstat` and `stat` only, so no
 FIFO blocks the walk.
 
@@ -186,6 +190,41 @@ short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupport
 refused with `ErrUnsupported`: repository format above 1, an unknown extension,
 sha256, reftable, `include` in the repository config, a gitfile that names a
 gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+
+Native ref reads are bounded, and a bound is an error, never a truncated
+answer: packed-refs 256 MiB, 8 KiB per line or loose file, 64 directory levels
+under `refs/`, a million (2^20) refs, loose and packed together, and a separate
+budget of 2^20 for the whole loose-ref walk, spent by every entry that does not
+become a ref (directory, lock file, FIFO, socket, device, symlink).
+
+### The `git` processes {#repo-git}
+
+Since v0.11.2 `WritePack` checks the alternates chain before it starts
+`pack-objects`, as git's `parse_alternates` reads it. It refuses an
+`info/alternates` that exists and is not a regular file at any level (a symlink
+to a regular file is fine), one over 64 KiB, a read error, and a chain of more
+than 1024 object directories. Each entry is realpath'd and unquoted like
+`unquote_c_style` and cut at the first NUL; an entry that does not resolve to a
+directory is skipped; entries nested deeper than 5 levels are ignored.
+
+With `GitRepo.Repo` nil, `GitRepo` still follows a linked worktree's
+`commondir` and checks the alternates chain, the way git reads `GIT_DIR`
+(`get_common_dir_noenv` and `is_git_directory`): `Dir` must have a valid `HEAD`
+and `objects/` and `refs/` in the common directory, or `WritePack` refuses it;
+an empty, unreadable, oversized or non-regular `commondir` (a FIFO, which git
+would block on) is refused; a relative `commondir` is taken against `Dir` and
+resolved through symbolic links.
+
+Every `git` the package starts gets `GIT_NO_LAZY_FETCH=1` (git 2.45 and later)
+and `GIT_ALLOW_PROTOCOL=none`, so a promisor remote named in the configuration
+cannot make a listing run the command it configures, even on an older git. On
+such a git, a command that needs an absent object fails instead of fetching it.
+
+When the deadline of `GitTimeout` or the context ends a `git` process on unix,
+v0.11.3 stops the leader first and signals its process group only if the leader
+is still its child, so a process id that was reaped and reused is never
+signalled; if the leader is already gone, `Cancel` reports
+`os.ErrProcessDone`.
 
 ## Try it {#try}
 
