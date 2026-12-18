@@ -24,7 +24,9 @@ solaris), and
 [v0.12.2](https://github.com/go-vcs/gitproto/releases/tag/v0.12.2) documents
 what the FIFO refusals guarantee there, and
 [v0.12.3](https://github.com/go-vcs/gitproto/releases/tag/v0.12.3) narrows the
-wasip1 exposure by checking each path before opening it: see
+wasip1 exposure by checking each path before opening it, and
+[v0.12.6](https://github.com/go-vcs/gitproto/releases/tag/v0.12.6) peels tags
+and checks commits through `odb` instead of `git cat-file`: see
 [Refs without `git`](#repo-refs).
 
 ## receivepack {#receivepack}
@@ -204,6 +206,20 @@ short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupport
 refused with `ErrUnsupported`: repository format above 1, an unknown extension,
 sha256, reftable, `include` in the repository config, a gitfile that names a
 gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+
+Since v0.12.6, `Refs` (peeling tags) and `CommonCommits` read the object store
+through `odb` when it is readable natively, so when the native read answers each
+starts no `git` process (one `cat-file` each before). The store is opened once per `GitRepo` and
+shared by its calls and goroutines; call `GitRepo.Close` to release it.
+`GitRepo.NoNativeObjects` turns the native object reads off, and
+`GitRepo.GitTimeout` bounds them as it bounds the `git` processes. On a
+30 000-object pack the first call allocates about 865 632 B (the index load)
+and later calls about 4 792 B. `git` still answers for reftable
+(`for-each-ref`, `symbolic-ref`), alternates, non-SHA-1 object formats or
+anything else `odb` refuses, a tag over 1 MiB, a corrupt object, a tag chain
+deeper than 64, and a tag git would refuse (one `cat-file` for the refs
+concerned). The time against `git` is not measured yet
+([#57](https://github.com/go-vcs/gitproto/issues/57)).
 
 Native ref reads are bounded, and a bound is an error, never a truncated
 answer: packed-refs 256 MiB, 8 KiB per line or loose file, 64 directory levels
