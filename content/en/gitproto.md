@@ -208,15 +208,17 @@ sha256, reftable, `include` in the repository config, a gitfile that names a
 gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
 
 Since v0.12.6, `Refs` (peeling tags) and `CommonCommits` read the object store
-through `odb` when it is readable natively, so on a files repository each starts
-no `git` process (one before). The store is opened once per `GitRepo` and
+through `odb` when it is readable natively, so when the native read answers each
+starts no `git` process (one `cat-file` each before). The store is opened once per `GitRepo` and
 shared by its calls and goroutines; call `GitRepo.Close` to release it.
 `GitRepo.NoNativeObjects` turns the native object reads off, and
 `GitRepo.GitTimeout` bounds them as it bounds the `git` processes. On a
-30 000-object pack the first call allocates 865 632 B (the index load) and later
-calls 4 792 B. `git` is still used for reftable (`for-each-ref`,
-`symbolic-ref`), non-SHA-1 object formats, tag chains deeper than 64, and tags
-git would refuse. The time against `git` is not measured yet
+30 000-object pack the first call allocates about 865 632 B (the index load)
+and later calls about 4 792 B. `git` still answers for reftable
+(`for-each-ref`, `symbolic-ref`), alternates, non-SHA-1 object formats or
+anything else `odb` refuses, a tag over 1 MiB, a corrupt object, a tag chain
+deeper than 64, and a tag git would refuse (one `cat-file` for the refs
+concerned). The time against `git` is not measured yet
 ([#57](https://github.com/go-vcs/gitproto/issues/57)).
 
 Native ref reads are bounded, and a bound is an error, never a truncated
