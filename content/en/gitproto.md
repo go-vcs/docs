@@ -34,6 +34,9 @@ return a stored pack entry without inflating it: see
 [v0.15.0](https://github.com/go-vcs/gitproto/releases/tag/v0.15.0) adds
 `packfile.CheckReachable`, the connectivity check git runs on a push: see
 [Connectivity](#connectivity).
+[v0.16.0](https://github.com/go-vcs/gitproto/releases/tag/v0.16.0) makes
+`GitRepo` refuse a SHA-256 repository with an error: see
+[Refs without `git`](#repo-refs).
 
 ## receivepack {#receivepack}
 
@@ -348,11 +351,20 @@ shared by its calls and goroutines; call `GitRepo.Close` to release it.
 `GitRepo.GitTimeout` bounds them as it bounds the `git` processes. On a
 30 000-object pack the first call allocates about 865 632 B (the index load)
 and later calls about 4 792 B. `git` still answers for reftable
-(`for-each-ref`, `symbolic-ref`), alternates, non-SHA-1 object formats or
+(`for-each-ref`, `symbolic-ref`), alternates or
 anything else `odb` refuses, a tag over 1 MiB, a corrupt object, a tag chain
 deeper than 64, and a tag git would refuse (one `cat-file` for the refs
 concerned). The time against `git` is not measured yet
 ([#57](https://github.com/go-vcs/gitproto/issues/57)).
+
+A SHA-256 repository is not supported, even with `git` present, because object
+ids are 40 hex digits here. Since v0.16.0, `Refs`, `CommonCommits` and
+`WritePack` refuse it with `ErrConfigRefused`; before, `CommonCommits` found
+nothing in common, without an error. Every `extensions.objectFormat` entry must
+be exactly `sha1`, in the common `config` and in each `config.worktree`, and
+whatever `core.repositoryFormatVersion` says. That is stricter than git, which
+keeps the last entry of the common `config` and ignores the key when no version
+is set.
 
 Native ref reads are bounded, and a bound is an error, never a truncated
 answer: packed-refs 256 MiB, 8 KiB per line or loose file, 64 directory levels
