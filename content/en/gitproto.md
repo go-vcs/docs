@@ -119,17 +119,28 @@ Since v0.13.0, `Store.Locate` says how an object is stored, so that a pack write
 can copy its compressed bytes instead of inflating and deflating them again:
 
 ```go
-e, err := s.Locate(ctx, id)  // pack, offset, kind, sizes, delta base, CRC32
-defer e.Close()              // the pack stays readable until then, even after a gc
-err = e.VerifyCRC(ctx)       // stored bytes against the CRC32 of the idx
+e, err := s.Locate(ctx, id) // pack, offset, kind, sizes, delta base, CRC32
+if err != nil {
+	return err
+}
+defer e.Close() // the pack stays readable until then, even after a gc
+if e.Loose {
+	return copyLoose(id) // yours to write: a loose object has no stored entry
+}
+if err := e.VerifyCRC(ctx); err != nil { // stored bytes against the CRC32 of the idx
+	return err
+}
 _, err = io.Copy(w, e.Raw()) // the zlib stream as stored
+return err
 ```
+
+Check `e.Loose` first. For a loose object `Raw` is empty, so copying it writes
+nothing and returns no error, and `VerifyCRC` answers `ErrNoCRC`.
 
 `Store.Base` gives the entry a delta is based on, and
 `Store.ObjectAt(ctx, packName, offset)` the object that starts at an offset of a
-pack. A loose object has no stored CRC32: `VerifyCRC` answers `ErrNoCRC`. The
-CRC32 finds accidental damage, not a hostile pack, whose author also writes the
-idx.
+pack. The CRC32 finds accidental damage, not a hostile pack, whose author also
+writes the idx.
 
 This is groundwork for serving a fetch without `git`. v0.14.0 adds an internal
 package that plans and writes a pack from these entries, but nothing calls it
@@ -195,8 +206,9 @@ When the repository has no ref yet, the check is always full.
 
 One check reads at most 4 GiB of store objects and tree entries
 (`MaxWorkBytes`) and holds at most 512 MiB in memory (`MaxLiveBytes`). A tree
-nested deeper than 2048 is refused. Each is an `ErrLimit`. This work grows with
-the repository's history and trees, not with the size of the push.
+nested deeper than 2048 is refused. Each is an `ErrLimit`. The size of
+the push does not bound this work: it also depends on the repository's history
+and trees.
 
 ### Differences with git {#connectivity-differences}
 
@@ -239,7 +251,8 @@ off, `Index` took 7.5 ms. The issue is
 
 `packfile.CheckReferenced` looks the other way: it refuses, with
 `ErrUnreferenced`, a pack that carries an object no tip reaches, so a push
-cannot fill the store with unrelated data.
+cannot fill the store with unrelated data. The bases that `Index` added to
+complete a thin pack are excepted.
 
 ## repo {#repo}
 
