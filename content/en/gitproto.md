@@ -28,6 +28,12 @@ wasip1 exposure by checking each path before opening it, and
 [v0.12.6](https://github.com/go-vcs/gitproto/releases/tag/v0.12.6) peels tags
 and checks commits through `odb` instead of `git cat-file`: see
 [Refs without `git`](#repo-refs).
+[v0.13.0](https://github.com/go-vcs/gitproto/releases/tag/v0.13.0) lets `odb`
+return a stored pack entry without inflating it: see
+[Stored entries](#odb-entries).
+[v0.15.0](https://github.com/go-vcs/gitproto/releases/tag/v0.15.0) adds
+`packfile.CheckReachable`, the connectivity check git runs on a push: see
+[Connectivity](#connectivity).
 
 ## receivepack {#receivepack}
 
@@ -107,6 +113,39 @@ repositories (`ErrUnsupported`); `objects/info/alternates` with entries; idx
 version 1; a zlib stream longer or shorter than declared. The multi-pack-index
 and the commit-graph are ignored, since they only speed up lookups.
 
+### Stored entries {#odb-entries}
+
+Since v0.13.0, `Store.Locate` says how an object is stored, so that a pack writer
+can copy its compressed bytes instead of inflating and deflating them again:
+
+```go
+e, err := s.Locate(ctx, id) // pack, offset, kind, sizes, delta base, CRC32
+if err != nil {
+	return err
+}
+defer e.Close() // the pack stays readable until then, even after a gc
+if e.Loose {
+	return copyLoose(id) // yours to write: a loose object has no stored entry
+}
+if err := e.VerifyCRC(ctx); err != nil { // stored bytes against the CRC32 of the idx
+	return err
+}
+_, err = io.Copy(w, e.Raw()) // the zlib stream as stored
+return err
+```
+
+Check `e.Loose` first. For a loose object `Raw` is empty, so copying it writes
+nothing and returns no error, and `VerifyCRC` answers `ErrNoCRC`.
+
+`Store.Base` gives the entry a delta is based on, and
+`Store.ObjectAt(ctx, packName, offset)` the object that starts at an offset of a
+pack. The CRC32 finds accidental damage, not a hostile pack, whose author also
+writes the idx.
+
+This is groundwork for serving a fetch without `git`. v0.14.0 adds an internal
+package that plans and writes a pack from these entries, but nothing calls it
+yet: `GitRepo.WritePack` still runs `git pack-objects`.
+
 ### Follow-ups {#odb-followups}
 
 Open and tracked: a [delta base cache](https://github.com/go-vcs/gitproto/issues/28)
@@ -120,6 +159,100 @@ of the objects directory that the caller has already checked, so a swap of the
 path after the check cannot redirect the store. It reads no config, so the
 caller must have checked that the object format is sha1;
 `repo.Repository.Objects` does it.
+
+## Connectivity {#connectivity}
+
+Before a server publishes the refs of a push, it must know that everything the
+new refs reach is present. `github.com/go-vcs/gitproto/packfile` has two checks
+for this, both run on the `Result` of `packfile.Index`. Neither runs by itself:
+the server calls the one it wants.
+
+```go
+// refs: the values of the repository's refs before the push.
+// tips: what the push wants its refs to point at.
+opt, ok := packfile.ParseReachMode("auto") // git's transfer.connectivityCheck
+_, err := packfile.CheckReachable(ctx, res, store, refs, tips, opt)
+```
+
+### Which check to call {#connectivity-which}
+
+- `CheckConnectivity(ctx, res, store, tips)` checks every link of every object
+  in the pack, against the pack and the store. An object found in the store is
+  trusted and not walked. Use it when everything in your store is known to be
+  complete.
+- `CheckReachable` (v0.15.0) runs `CheckConnectivity`, then walks from the tips
+  down to what `refs` reach, as git does. Use it when the store may hold objects
+  that no ref reaches, for example a commit left by an interrupted push whose
+  tree is missing. `CheckConnectivity` accepts a push built on such a commit;
+  `CheckReachable` refuses it.
+
+Both refuse a missing object with `ErrNotConnected` and an object of the wrong
+type with `ErrCorrupt`.
+
+### Modes {#connectivity-modes}
+
+`CheckReachable` is a port of git 2.98's `transfer.connectivityCheck`, and
+`ParseReachMode` reads the same values:
+
+| Value | Mode | What it verifies |
+|---|---|---|
+| `full` | `ReachFull`, the default | every tree of every new commit |
+| `incremental` | `ReachIncremental` | only what differs from the trees of the commit's parents |
+| `auto`, `auto=<n>` | `ReachAuto` | incremental up to 1000 new commits (or `n`), full beyond |
+
+When the repository has no ref yet, the check is always full.
+
+### Limits {#connectivity-limits}
+
+One check reads at most 4 GiB of store objects and tree entries
+(`MaxWorkBytes`) and holds at most 512 MiB in memory (`MaxLiveBytes`). A tree
+nested deeper than 2048 is refused. Each is an `ErrLimit`. The size of
+the push does not bound this work: it also depends on the repository's history
+and trees.
+
+### Differences with git {#connectivity-differences}
+
+The verdicts are tested against git 2.98's `receive-pack` in every mode. Four
+differences are known, each held by a test:
+
+- a tree entry with a blob mode that names a tree or a commit is always refused;
+  git accepts it in some cases;
+- a tree entry with a mode git does not know, naming an absent object, is
+  refused; git takes it for a submodule link;
+- a tag whose `object` line is in upper case is refused; git reads it;
+- when existing refs give an object a type it does not have, git can refuse
+  every later push; `CheckReachable` still judges the push itself.
+
+The gitproto [README](https://github.com/go-vcs/gitproto#connectivity) gives the
+exact cases.
+
+### Speed {#connectivity-speed}
+
+In the published benchmark, `Index` followed by the incremental check is slower
+than `git receive-pack`: 65 ms against 6.3 ms for a push of one commit, and
+318 ms against 156 ms for 100 commits. The connectivity check itself takes
+0.19 ms and 8.8 ms.
+
+For small pushes the difference is the wait for the disk. `Index` flushes the
+pack and its index to disk (`fsync`) before it returns. Below 100 objects git
+stores a push as loose objects instead, which it does not flush by default. In a
+later run on a shared Linux server, pushes of 1 and 10 commits spent over 99 % of
+`Index` in those flushes; the rest took about 0.3 ms and 1.1 ms, where the whole
+of `git receive-pack` took 7 ms and 17 ms.
+
+The push of 100 commits holds 400 objects, so git keeps the pack and flushes it
+too. In the later run flushes were again about 99 % of `Index`, and their time
+varied too much between identical runs to say which side is faster: 0.75 s to
+2.2 s for `Index`, 1.6 s to 2.1 s for `git receive-pack`. With the flushes turned
+off, `Index` took 7.5 ms. The issue is
+[#68](https://github.com/go-vcs/gitproto/issues/68).
+
+### Unrelated objects {#connectivity-referenced}
+
+`packfile.CheckReferenced` looks the other way: it refuses, with
+`ErrUnreferenced`, a pack that carries an object no tip reaches, so a push
+cannot fill the store with unrelated data. The bases that `Index` added to
+complete a thin pack are excepted.
 
 ## repo {#repo}
 
