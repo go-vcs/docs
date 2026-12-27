@@ -225,8 +225,8 @@ For small pushes the difference is the wait for the disk. `Index` flushes the
 pack and its index to disk (`fsync`) before it returns. Below 100 objects git
 stores a push as loose objects instead, which it does not flush by default. In a
 later run on a shared Linux server, pushes of 1 and 10 commits spent over 99 % of
-`Index` in those flushes; the rest took under 1 ms, where the whole of
-`git receive-pack` took 7 ms and 17 ms. The issue is
+`Index` in those flushes; the rest took about 0.3 ms and 1.1 ms, where the whole
+of `git receive-pack` took 7 ms and 17 ms. The issue is
 [#68](https://github.com/go-vcs/gitproto/issues/68).
 
 ### Unrelated objects {#connectivity-referenced}
