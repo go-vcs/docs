@@ -120,8 +120,8 @@ a quarter above the bound, because the allocator rounds sizes up.
 A read that finds a base in the cache meets the same limits as a read from the
 pack, and the object it returns is checked against its id unless `TrustPackIndex`
 is set. It does not read the pack below that base, so damage done there since then
-goes unseen until the base leaves the cache. A base also leaves when its pack is
-deleted.
+goes unseen until the base leaves the cache. A base also leaves once the store
+notices that its pack was deleted.
 
 One pass over the 3000 objects of a test repository, in ms, on one core of an AMD
 EPYC 7702:
@@ -378,9 +378,11 @@ open: there the host's filesystem is trusted not to.
 When a repository must fall back to `git` (reftable, an unparsed config), the
 short processes are bounded by `GitRepo.GitTimeout` (30 s by default).
 `repo.Open` and `repo.Discover` refuse what they do not support with
-`repo.ErrUnsupported`: repository format above 1, an unknown extension,
-sha256, reftable, `include` in the repository config, a gitfile that names a
-gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
+`repo.ErrUnsupported`: repository format above 1, an unknown extension under
+format 1 (format 0 ignores it, as git does), sha256, reftable, `include` in the
+repository config, a gitfile that names a gitfile. `repo.OptionsFromEnv` refuses
+`GIT_ALTERNATE_OBJECT_DIRECTORIES` with the same error; `Open` and `Discover` do
+not read the environment, so they do not see that variable.
 
 Since v0.12.6, `Refs` (peeling tags) and `CommonCommits` read the object store
 through `odb` when it is readable natively, so when the native read answers each
