@@ -37,6 +37,9 @@ return a stored pack entry without inflating it: see
 [v0.16.0](https://github.com/go-vcs/gitproto/releases/tag/v0.16.0) makes
 `GitRepo` refuse a SHA-256 repository with an error: see
 [Refs without `git`](#repo-refs).
+[v0.17.0](https://github.com/go-vcs/gitproto/releases/tag/v0.17.0) keeps the
+bases of delta chains in memory, so `odb` reads deep chains much faster: see
+[Delta base cache](#odb-delta-cache).
 
 ## receivepack {#receivepack}
 
@@ -100,6 +103,38 @@ every packed object by default (SHA-1DC, `packfile.ErrCollision`);
 server indexed itself. A pack that appears after `Open` (a `git gc`, a push) is
 found by a rescan on a miss; a malformed pack is an error, never "absent".
 
+### Delta base cache {#odb-delta-cache}
+
+Git stores many objects as a chain of deltas over a base. Since v0.17.0, `odb`
+keeps the bases it read last in memory, so reading many objects of one chain does
+not start from its base each time.
+
+| Field of `odb.Limits` | Effect |
+| --- | --- |
+| `DeltaCacheBytes` | Bound in bytes: 0 means 96 MiB, git's default for `core.deltaBaseCacheLimit`; a negative value is an error. The least recently used base goes first. |
+| `NoDeltaCache` | Turns the cache off. |
+
+`GitRepo` opens its own store with a bound of 16 MiB. The memory in use can be about
+a quarter above the bound, because the allocator rounds sizes up.
+
+A read that finds a base in the cache meets the same limits as a read from the
+pack, and the object it returns is checked against its id unless `TrustPackIndex`
+is set. It does not read the pack below that base, so damage done there since then
+goes unseen until the base leaves the cache. A base also leaves when its pack is
+deleted.
+
+One pass over the 3000 objects of a test repository, in ms, on one core of an AMD
+EPYC 7702:
+
+| Deepest chain | No cache | With the cache | With `TrustPackIndex` too | git |
+| --- | --- | --- | --- | --- |
+| 50 | 1380-1393 | 124-127 | 72-83 | 89-90 |
+| 250 | 2698-2717 | 118-121 | 77-82 | 97-99 |
+
+With its default checks `odb` is still slower than git here: 1.2 to 1.4 times in
+this session, and up to about 1.7 times in others. The method is in
+[BENCHMARK.md](https://github.com/go-vcs/gitproto/blob/main/BENCHMARK.md).
+
 ### Limits {#odb-limits}
 
 Each bound is refused with `packfile.ErrLimit` and has a test: one object
@@ -115,6 +150,11 @@ Symlinks and FIFOs where a pack, an idx or an object file should be; SHA-256
 repositories (`ErrUnsupported`); `objects/info/alternates` with entries; idx
 version 1; a zlib stream longer or shorter than declared. The multi-pack-index
 and the commit-graph are ignored, since they only speed up lookups.
+
+`Open` refuses alternates, and since v0.16.8 they are checked again before an object
+is declared absent: when an entry was added in between, that call fails with
+`ErrUnsupported`, because the alternate may hold the object. `GitRepo` then asks
+`git`.
 
 ### Stored entries {#odb-entries}
 
@@ -151,11 +191,9 @@ yet: `GitRepo.WritePack` still runs `git pack-objects`.
 
 ### Follow-ups {#odb-followups}
 
-Open and tracked: a [delta base cache](https://github.com/go-vcs/gitproto/issues/28)
-for deep chains (#28), a [limit error that keeps the pack directory unsettled](https://github.com/go-vcs/gitproto/issues/29),
-so every miss lists it again (#29), and [packs above 2 GiB on 32-bit Linux](https://github.com/go-vcs/gitproto/issues/30)
-(#30). The benchmark against git is not published yet, so this page states no
-speed figure for `odb`.
+Open and tracked: [packs above 2 GiB on 32-bit Linux](https://github.com/go-vcs/gitproto/issues/30)
+(#30). Reading every object of an ordinary repository is not measured against git
+yet; the figures above are for deep delta chains only.
 
 `odb.OpenRoot(root *os.Root, lim)` opens the store on a handle
 of the objects directory that the caller has already checked, so a swap of the
@@ -338,8 +376,9 @@ stats the path and refuses a FIFO without opening it. What remains on wasip1
 is a host that swaps a file or directory for a FIFO between that stat and the
 open: there the host's filesystem is trusted not to.
 When a repository must fall back to `git` (reftable, an unparsed config), the
-short processes are bounded by `GitRepo.GitTimeout` (30 s by default). Unsupported,
-refused with `ErrUnsupported`: repository format above 1, an unknown extension,
+short processes are bounded by `GitRepo.GitTimeout` (30 s by default).
+`repo.Open` and `repo.Discover` refuse what they do not support with
+`repo.ErrUnsupported`: repository format above 1, an unknown extension,
 sha256, reftable, `include` in the repository config, a gitfile that names a
 gitfile, `GIT_ALTERNATE_OBJECT_DIRECTORIES`.
 
@@ -348,8 +387,16 @@ through `odb` when it is readable natively, so when the native read answers each
 starts no `git` process (one `cat-file` each before). The store is opened once per `GitRepo` and
 shared by its calls and goroutines; call `GitRepo.Close` to release it.
 `GitRepo.NoNativeObjects` turns the native object reads off, and
-`GitRepo.GitTimeout` bounds them as it bounds the `git` processes. On a
-30 000-object pack the first call allocates about 865 632 B (the index load)
+`GitRepo.GitTimeout` bounds them as it bounds the `git` processes.
+
+Opening the store has the same bound, counted apart. When the open takes longer,
+`git` answers that call and those of the next ten minutes, then the open is tried
+again (since v0.16.3). A call that finds another one opening the store waits at
+most that long too, then asks `git` (since v0.16.6). Every wait also ends with the
+caller's context: a caller whose own deadline is shorter than the open gets that
+deadline as its error.
+
+On a 30 000-object pack the first call allocates about 865 632 B (the index load)
 and later calls about 4 792 B. `git` still answers for reftable
 (`for-each-ref`, `symbolic-ref`), alternates or
 anything else `odb` refuses, a tag over 1 MiB, a corrupt object, a tag chain
@@ -364,7 +411,9 @@ nothing in common, without an error. Every `extensions.objectFormat` entry must
 be exactly `sha1`, in the common `config` and in each `config.worktree`, and
 whatever `core.repositoryFormatVersion` says. That is stricter than git, which
 keeps the last entry of the common `config` and ignores the key when no version
-is set.
+is set. The `config.worktree` files are read before the package opens the object
+store or starts `git`; `Refs` may answer without either, for instance when no tag
+needs peeling, and then `GitRepo` itself has checked only the common `config`.
 
 Native ref reads are bounded, and a bound is an error, never a truncated
 answer: packed-refs 256 MiB, 8 KiB per line or loose file, 64 directory levels
@@ -396,9 +445,9 @@ of the common directory) and refuses, with a `*ConfigError` matching
 `ErrConfigRefused`, one that has `remote.<name>.vcs`, `remote.<name>.promisor`,
 `remote.<name>.partialclonefilter` (git makes a promisor remote from this key
 alone), `core.partialclonefilter`, or `extensions.partialclone` (section and
-key case-insensitive, the subsection exact), an `include` or `includeIf`
-directive (not followed), or a file it cannot read, parse or hold under
-16 MiB. From v0.12.0, repositories that use include/includeIf, a promisor
+key case-insensitive, the subsection exact), an `extensions.objectFormat` other
+than `sha1` (since v0.16.0), an `include` or `includeIf` directive (not followed),
+or a file it cannot read, parse or hold under 16 MiB. From v0.12.0, repositories that use include/includeIf, a promisor
 remote or a partial clone are therefore refused with `ErrConfigRefused`. This
 is the layer that holds on every git: before git 2.45 a config that names a
 helper through `remote.<name>.vcs` makes git start that helper as a
